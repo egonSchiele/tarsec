@@ -428,6 +428,19 @@ const plainWordParsers: Parser<Word>[] = [
   literalWordParser,
 ];
 
+/** A lone `[` or `]`, the first and last words of `[ -d x ]`. Alone,
+ * neither can be a bracket expression, so bash reads each as text. Tried
+ * before the glob parser, which would take `[` as a glob. */
+export const loneBracketWordParser: Parser<LiteralWord> = trace("loneBracketWordParser",
+  wholeWord(map(or(str("["), str("]")), (text) => literalWord(text))))
+
+/** `!` and `!=` as whole words: test's negation and inequality
+ * (`[ ! -d x ]`, `[ "$a" != b ]`). In an argument a shell that isn't
+ * interactive reads `!` as text. At the start of a command it negates the
+ * command, so `scriptNameParser` never takes these. */
+export const bangWordParser: Parser<LiteralWord> = trace("bangWordParser",
+  wholeWord(map(or(str("!="), str("!")), (text) => literalWord(text))))
+
 /** The boundary check sits on the whole word, not only on the bare-word
  * alternatives. A quoted or variable word is one word with whatever
  * follows it (`$HOME/*.ts`, `'a'~`); the interpolated parser absorbs the
@@ -436,6 +449,8 @@ const plainWordParsers: Parser<Word>[] = [
  * parse as a SECOND word and the rendered text would run a different
  * command. */
 export const wordParser: Parser<Word> = trace("wordParser", wholeWord(or(
+  loneBracketWordParser,
+  bangWordParser,
   globWordParser,
   ...plainWordParsers,
 )))
@@ -445,7 +460,10 @@ export const redirectTargetParser: Parser<Word> = trace("redirectTargetParser", 
   ...plainWordParsers,
 )))
 
+/** A command name. A lone `[` is the test command; `]`, `!` and `!=` are
+ * not names (`!` would negate the command after it). */
 export const scriptNameParser: Parser<ScriptName> = trace("scriptNameParser", or(
+  wholeWord(map(str("["), (text) => literalWord(text))),
   pathWordParser,
   literalWordParser,
 ))

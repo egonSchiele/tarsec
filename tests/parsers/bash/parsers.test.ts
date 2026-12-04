@@ -394,6 +394,38 @@ describe("the exit status $?", () => {
   );
 });
 
+describe("the words of test and [", () => {
+  it("parses [ as a command and ] as its last word", () => {
+    const parsed = command("[ -d perry ]");
+    expect(parsed.command).toEqual({ tag: "literal", text: "[" });
+    expect(parsed.args).toEqual([
+      { tag: "flag", flagName: "-d" },
+      { tag: "literal", text: "perry" },
+      { tag: "literal", text: "]" },
+    ]);
+  });
+
+  it("parses ! and != as plain words in an argument", () => {
+    expect(positional(command("test ! -e x"))).toEqual(["!", "-e", "x"]);
+    expect(command('[ "$a" != b ]').args[1]).toEqual({ tag: "literal", text: "!=" });
+  });
+
+  it("reads a lone [ or ] as text, not a glob", () => {
+    expect(command("echo [").args[0]).toEqual({ tag: "literal", text: "[" });
+    expect(command("echo ] x").args[0]).toEqual({ tag: "literal", text: "]" });
+    expect(command("ls [ab]").args[0]).toEqual({ tag: "glob", text: "[ab]" });
+  });
+
+  it("parses [ in a chain", () => {
+    expect(bashParser("[ -d x ] || mkdir x").success).toBe(true);
+  });
+
+  // `!` at the start of a command negates it, and `]` is never a command.
+  it.each(["! rm x", "] x", "!= x", "[[ -d x ]]", "echo a!b"])("still rejects %s", (input) => {
+    expect(bashParser(input).success).toBe(false);
+  });
+});
+
 describe("interpolated words", () => {
   // An unquoted word can mix literal text and variables: `$HOME.txt` is ONE
   // word in bash. Without this, the parts become separate arguments and the
