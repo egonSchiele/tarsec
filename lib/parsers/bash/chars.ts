@@ -63,6 +63,18 @@ export function isLoneBrace(text: string): boolean {
   return text === "{" || text === "}";
 }
 
+/** Words that are plain text only when they stand alone: the words of
+ * `[ -d x ]`, `[ ! -d x ]` and `[ "$a" != b ]`. A lone `[` or `]` cannot
+ * be a bracket expression, and a shell that isn't interactive reads `!`
+ * as text in an argument. Joined to other text they mean something else
+ * (`[ab]` is a glob), so they are not bare word characters. */
+export const STANDALONE_ARGUMENTS: readonly string[] = ["[", "]", "!", "!="];
+
+/** The standalone words that can name a command. `[` is the test
+ * command. At the start of a command `!` negates the command after it,
+ * and `]` names nothing. */
+export const STANDALONE_COMMAND_NAMES: readonly string[] = ["["];
+
 /** True when a `~` follows `=` or `:`. Bash expands that tilde in an
  * assignment-shaped word (`PATH=~/bin:~/tools`), so the word is not the
  * text it shows. */

@@ -23,7 +23,7 @@ function getResult<T>(parser: Parser<{ result: T }>): Parser<T> {
   };
 }
 
-import { BARE_WORD_CHAR_STRING, BARE_WORD_START_CHAR_STRING, BRACE_CHAR_STRING, DIGITS, END_OF_FLAGS, FLAG_CHAR_STRING, GLOB_WORD_CHARS, hasAssignmentTilde, hasBraceExpansion, hasGlobChar, INNER_WORD_CHAR_STRING, isDescriptorName, isGlobText, isLoneBrace, LETTERS } from "./chars.js";
+import { BARE_WORD_CHAR_STRING, BARE_WORD_START_CHAR_STRING, BRACE_CHAR_STRING, DIGITS, END_OF_FLAGS, FLAG_CHAR_STRING, GLOB_WORD_CHARS, hasAssignmentTilde, hasBraceExpansion, hasGlobChar, INNER_WORD_CHAR_STRING, isDescriptorName, isGlobText, isLoneBrace, LETTERS, STANDALONE_ARGUMENTS, STANDALONE_COMMAND_NAMES } from "./chars.js";
 
 /** Characters allowed inside a VARIABLE name. Deliberately narrower than
  * `wordChars`: a dot or hyphen ends the name, so `$HOME.txt` is `$HOME`
@@ -428,6 +428,18 @@ const plainWordParsers: Parser<Word>[] = [
   literalWordParser,
 ];
 
+/** One of `words`, standing alone as a whole word. Each word checks its
+ * own boundary, so the order of the list does not matter: `!=` is never
+ * read as `!` followed by `=`. */
+function standaloneWordParser(words: readonly string[]): Parser<LiteralWord> {
+  return or(...words.map((word) => wholeWord(map(str(word), literalWord))));
+}
+
+/** `[`, `]`, `!` or `!=` as an argument (see `STANDALONE_ARGUMENTS`).
+ * Tried before the glob parser, which would take `[` as a glob. */
+export const standaloneArgumentParser: Parser<LiteralWord> = trace("standaloneArgumentParser",
+  standaloneWordParser(STANDALONE_ARGUMENTS))
+
 /** The boundary check sits on the whole word, not only on the bare-word
  * alternatives. A quoted or variable word is one word with whatever
  * follows it (`$HOME/*.ts`, `'a'~`); the interpolated parser absorbs the
@@ -436,6 +448,7 @@ const plainWordParsers: Parser<Word>[] = [
  * parse as a SECOND word and the rendered text would run a different
  * command. */
 export const wordParser: Parser<Word> = trace("wordParser", wholeWord(or(
+  standaloneArgumentParser,
   globWordParser,
   ...plainWordParsers,
 )))
@@ -445,7 +458,10 @@ export const redirectTargetParser: Parser<Word> = trace("redirectTargetParser", 
   ...plainWordParsers,
 )))
 
+/** A command name. Of the standalone words only `[` names a command (see
+ * `STANDALONE_COMMAND_NAMES`). */
 export const scriptNameParser: Parser<ScriptName> = trace("scriptNameParser", or(
+  standaloneWordParser(STANDALONE_COMMAND_NAMES),
   pathWordParser,
   literalWordParser,
 ))
@@ -542,25 +558,45 @@ const argOrRedirectParser: Parser<Word | Redirect> = trace("argOrRedirectParser"
 const isRedirect = (item: Word | Redirect): item is Redirect =>
   item.tag === "redirect";
 
+/** What follows the assignments of a simple command. */
+type CommandBody = {
+  command: ScriptName | null;
+  items: (Word | Redirect)[];
+};
+
+/** A command name, then arguments and redirects in any order. */
+const namedCommandBody: Parser<CommandBody> = trace("namedCommandBody", seqC(
+  capture(token(scriptNameParser), "command"),
+  capture(many(token(argOrRedirectParser)), "items")
+))
+
+/** No command name, so a bare `FOO=bar` line parses. Only redirects may
+ * follow (`FOO=1 > out`). Any other word would be the command bash runs:
+ * `FOO=1 ! rm x` runs a command named `!`, and `FOO=1 'rm' x` runs `rm`.
+ * Reading such a word as an argument would report no command at all. */
+const unnamedCommandBody: Parser<CommandBody> = trace("unnamedCommandBody", seqC(
+  set("command", null),
+  capture(many(token(redirectParser)), "items")
+))
+
 const simpleCommandShape = seqC(
   set("tag", "simpleCommand"),
   blanks,
   capture(many(token(assignmentParser)), "assignments"),
-  // Optional so a bare `FOO=bar` line parses. Bash requires at least one
-  // of a command name or an assignment; that check is below.
-  capture(optional(token(scriptNameParser)), "command"),
-  capture(many(token(argOrRedirectParser)), "items")
+  // Bash requires at least one of a command name or an assignment; that
+  // check is below.
+  capture(or(namedCommandBody, unnamedCommandBody), "body")
 )
 
 export const simpleCommandParser: Parser<SimpleCommand> = trace("simpleCommandParser",
   (input: string): ParserResult<SimpleCommand> => {
     const parsed = simpleCommandShape(input);
     if (!parsed.success) return parsed;
-    const { assignments, command, items } = parsed.result as unknown as {
+    const { assignments, body } = parsed.result as unknown as {
       assignments: Assignment[];
-      command: ScriptName | null;
-      items: (Word | Redirect)[];
+      body: CommandBody;
     };
+    const { command, items } = body;
     // Neither a command nor an assignment means nothing was parsed at all;
     // without this every input "succeeds" as an empty command.
     if (command === null && assignments.length === 0) {

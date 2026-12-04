@@ -31,7 +31,7 @@ import {
   Word,
 } from "./types.js";
 
-import { BARE_WORD_CHAR_STRING, BARE_WORD_START_CHAR_STRING, BRACE_CHAR_STRING, DIGITS, END_OF_FLAGS, FLAG_CHAR_STRING, hasAssignmentTilde, hasBraceExpansion, isLoneBrace, INNER_WORD_CHAR_STRING, isGlobText, LETTERS } from "./chars.js";
+import { BARE_WORD_CHAR_STRING, BARE_WORD_START_CHAR_STRING, BRACE_CHAR_STRING, DIGITS, END_OF_FLAGS, FLAG_CHAR_STRING, hasAssignmentTilde, hasBraceExpansion, isLoneBrace, INNER_WORD_CHAR_STRING, isGlobText, LETTERS, STANDALONE_ARGUMENTS, STANDALONE_COMMAND_NAMES } from "./chars.js";
 
 /** The characters the parser reads as a bare word or a path. Text made
  *  only of these can be emitted unquoted and read back as the same word.
@@ -123,9 +123,14 @@ function singleQuote(text: string): string {
   return `'${text.split("'").join("'\\''")}'`;
 }
 
-/** Emit bare where that reads back unchanged, quoted otherwise. */
-function quoteIfNeeded(text: string): string {
-  return isBareWord(text) ? text : singleQuote(text);
+/** Emit bare where that reads back unchanged, quoted otherwise.
+ *  `standaloneWords` are the words the parser reads as text in this
+ *  position (see `STANDALONE_ARGUMENTS`). */
+function quoteIfNeeded(text: string, standaloneWords: readonly string[]): string {
+  if (isBareWord(text) || standaloneWords.includes(text)) {
+    return text;
+  }
+  return singleQuote(text);
 }
 
 /** Can this text sit unquoted inside a word built from parts?
@@ -197,11 +202,13 @@ function interpolatedToBash(word: InterpolatedVariableWord): string {
     .join("");
 }
 
-function wordToBash(word: Word): string {
+/** A word. `standaloneWords` defaults to the argument position; a command
+ *  name and a redirect target pass their own. */
+function wordToBash(word: Word, standaloneWords: readonly string[] = STANDALONE_ARGUMENTS): string {
   switch (word.tag) {
     case "literal":
     case "path":
-      return quoteIfNeeded(word.text);
+      return quoteIfNeeded(word.text, standaloneWords);
     case "glob":
       // Quoting would stop it being a glob, so a glob the parser could not
       // have produced cannot be rescued; refuse it like a bad variable name.
@@ -288,7 +295,8 @@ function redirectToBash(redirect: Redirect): string {
     );
   }
   const fd = redirect.fd === undefined ? "" : String(redirect.fd);
-  return `${fd}${redirect.op} ${wordToBash(redirect.target)}`;
+  // The parser takes no standalone word as a redirect target.
+  return `${fd}${redirect.op} ${wordToBash(redirect.target, [])}`;
 }
 
 /** Assignments, command, arguments, redirects.
@@ -299,8 +307,10 @@ function redirectToBash(redirect: Redirect): string {
 function simpleCommandToBash(command: SimpleCommand): string {
   const pieces = [
     ...command.assignments.map(assignmentToBash),
-    ...(command.command === null ? [] : [wordToBash(command.command)]),
-    ...command.args.map(wordToBash),
+    // A bare `!` here would negate the command after it, so only the
+    // standalone command names go bare.
+    ...(command.command === null ? [] : [wordToBash(command.command, STANDALONE_COMMAND_NAMES)]),
+    ...command.args.map((arg) => wordToBash(arg)),
     ...command.redirects.map(redirectToBash),
   ];
   return pieces.join(" ");
