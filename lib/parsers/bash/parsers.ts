@@ -23,7 +23,7 @@ function getResult<T>(parser: Parser<{ result: T }>): Parser<T> {
   };
 }
 
-import { BARE_WORD_CHAR_STRING, BARE_WORD_START_CHAR_STRING, BRACE_CHAR_STRING, DIGITS, END_OF_FLAGS, FLAG_CHAR_STRING, GLOB_WORD_CHARS, hasAssignmentTilde, hasBraceExpansion, hasGlobChar, INNER_WORD_CHAR_STRING, isDescriptorName, isGlobText, isLoneBrace, LETTERS } from "./chars.js";
+import { BARE_WORD_CHAR_STRING, BARE_WORD_START_CHAR_STRING, BRACE_CHAR_STRING, DIGITS, END_OF_FLAGS, FLAG_CHAR_STRING, GLOB_WORD_CHARS, hasAssignmentTilde, hasBraceExpansion, hasGlobChar, INNER_WORD_CHAR_STRING, isDescriptorName, isGlobText, isLoneBrace, LETTERS, STANDALONE_ARGUMENTS, STANDALONE_COMMAND_NAMES } from "./chars.js";
 
 /** Characters allowed inside a VARIABLE name. Deliberately narrower than
  * `wordChars`: a dot or hyphen ends the name, so `$HOME.txt` is `$HOME`
@@ -428,18 +428,17 @@ const plainWordParsers: Parser<Word>[] = [
   literalWordParser,
 ];
 
-/** A lone `[` or `]`, the first and last words of `[ -d x ]`. Alone,
- * neither can be a bracket expression, so bash reads each as text. Tried
- * before the glob parser, which would take `[` as a glob. */
-export const loneBracketWordParser: Parser<LiteralWord> = trace("loneBracketWordParser",
-  wholeWord(map(or(str("["), str("]")), (text) => literalWord(text))))
+/** One of `words`, standing alone as a whole word. Each word checks its
+ * own boundary, so the order of the list does not matter: `!=` is never
+ * read as `!` followed by `=`. */
+function standaloneWordParser(words: readonly string[]): Parser<LiteralWord> {
+  return or(...words.map((word) => wholeWord(map(str(word), literalWord))));
+}
 
-/** `!` and `!=` as whole words: test's negation and inequality
- * (`[ ! -d x ]`, `[ "$a" != b ]`). In an argument a shell that isn't
- * interactive reads `!` as text. At the start of a command it negates the
- * command, so `scriptNameParser` never takes these. */
-export const bangWordParser: Parser<LiteralWord> = trace("bangWordParser",
-  wholeWord(map(or(str("!="), str("!")), (text) => literalWord(text))))
+/** `[`, `]`, `!` or `!=` as an argument (see `STANDALONE_ARGUMENTS`).
+ * Tried before the glob parser, which would take `[` as a glob. */
+export const standaloneArgumentParser: Parser<LiteralWord> = trace("standaloneArgumentParser",
+  standaloneWordParser(STANDALONE_ARGUMENTS))
 
 /** The boundary check sits on the whole word, not only on the bare-word
  * alternatives. A quoted or variable word is one word with whatever
@@ -449,8 +448,7 @@ export const bangWordParser: Parser<LiteralWord> = trace("bangWordParser",
  * parse as a SECOND word and the rendered text would run a different
  * command. */
 export const wordParser: Parser<Word> = trace("wordParser", wholeWord(or(
-  loneBracketWordParser,
-  bangWordParser,
+  standaloneArgumentParser,
   globWordParser,
   ...plainWordParsers,
 )))
@@ -460,10 +458,10 @@ export const redirectTargetParser: Parser<Word> = trace("redirectTargetParser", 
   ...plainWordParsers,
 )))
 
-/** A command name. A lone `[` is the test command; `]`, `!` and `!=` are
- * not names (`!` would negate the command after it). */
+/** A command name. Of the standalone words only `[` names a command (see
+ * `STANDALONE_COMMAND_NAMES`). */
 export const scriptNameParser: Parser<ScriptName> = trace("scriptNameParser", or(
-  wholeWord(map(str("["), (text) => literalWord(text))),
+  standaloneWordParser(STANDALONE_COMMAND_NAMES),
   pathWordParser,
   literalWordParser,
 ))

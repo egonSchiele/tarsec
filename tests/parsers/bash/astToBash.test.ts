@@ -131,6 +131,12 @@ describe("round trip", () => {
     'echo "a$?b"',
     "echo $?x",
     'pnpm test; echo "exit=$?"',
+    "[ -d x ] || mkdir x",
+    "[ ! -d x ]",
+    '[ "$a" != b ]',
+    "test ! -e x",
+    "echo [ ]",
+    "x=! y",
   ];
 
   it.each(corpus)("re-parses to the same AST: %s", (input) => {
@@ -237,6 +243,23 @@ describe("quoting text that could not have come from the parser", () => {
   it("quotes a lone brace", () => {
     expect(astToBash(literalWord("{"))).toBe("'{'");
     expect(astToBash(literalWord("}"))).toBe("'}'");
+  });
+
+  it("emits a standalone word bare as an argument", () => {
+    expect(astToBash(literalWord("["))).toBe("[");
+    expect(astToBash(literalWord("!="))).toBe("!=");
+  });
+
+  it("quotes a standalone word that cannot name a command", () => {
+    // A bare `!` would negate `rm` instead of running a command named `!`.
+    const command: SimpleCommand = {
+      tag: "simpleCommand",
+      assignments: [],
+      command: literalWord("!"),
+      args: [literalWord("rm")],
+      redirects: [],
+    };
+    expect(astToBash(command)).toBe("'!' rm");
   });
 
   it("escapes a single quote inside a single-quoted word", () => {
@@ -514,6 +537,8 @@ describeIfBash("emitted commands run as the AST describes", () => {
     ["cmd title,body @me +%Y -d, --json=a,b", ["title,body", "@me", "+%Y", "-d,", "--json=a,b"]],
     // Real bash agrees a brace with no `,` or `..` inside is plain text.
     ["cmd repos/{owner}/x HEAD@{1} {a} x{}y", ["repos/{owner}/x", "HEAD@{1}", "{a}", "x{}y"]],
+    // Real bash agrees these are plain text when they stand alone.
+    ["cmd [ ] ! !=", ["[", "]", "!", "!="]],
   ];
 
   it.each(cases)("%s keeps its argv through a round trip", (input, expected) => {
