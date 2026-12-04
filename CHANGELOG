@@ -1,3 +1,7 @@
+### Dec 3 2026 - v0.6.2
+
+bash parser: accept [ … ], and ! and != as arguments
+
 ### Nov 20 2026 - v0.6.1
 
 bash parser: accept $?, the exit status
