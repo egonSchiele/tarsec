@@ -558,25 +558,45 @@ const argOrRedirectParser: Parser<Word | Redirect> = trace("argOrRedirectParser"
 const isRedirect = (item: Word | Redirect): item is Redirect =>
   item.tag === "redirect";
 
+/** What follows the assignments of a simple command. */
+type CommandBody = {
+  command: ScriptName | null;
+  items: (Word | Redirect)[];
+};
+
+/** A command name, then arguments and redirects in any order. */
+const namedCommandBody: Parser<CommandBody> = trace("namedCommandBody", seqC(
+  capture(token(scriptNameParser), "command"),
+  capture(many(token(argOrRedirectParser)), "items")
+))
+
+/** No command name, so a bare `FOO=bar` line parses. Only redirects may
+ * follow (`FOO=1 > out`). Any other word would be the command bash runs:
+ * `FOO=1 ! rm x` runs a command named `!`, and `FOO=1 'rm' x` runs `rm`.
+ * Reading such a word as an argument would report no command at all. */
+const unnamedCommandBody: Parser<CommandBody> = trace("unnamedCommandBody", seqC(
+  set("command", null),
+  capture(many(token(redirectParser)), "items")
+))
+
 const simpleCommandShape = seqC(
   set("tag", "simpleCommand"),
   blanks,
   capture(many(token(assignmentParser)), "assignments"),
-  // Optional so a bare `FOO=bar` line parses. Bash requires at least one
-  // of a command name or an assignment; that check is below.
-  capture(optional(token(scriptNameParser)), "command"),
-  capture(many(token(argOrRedirectParser)), "items")
+  // Bash requires at least one of a command name or an assignment; that
+  // check is below.
+  capture(or(namedCommandBody, unnamedCommandBody), "body")
 )
 
 export const simpleCommandParser: Parser<SimpleCommand> = trace("simpleCommandParser",
   (input: string): ParserResult<SimpleCommand> => {
     const parsed = simpleCommandShape(input);
     if (!parsed.success) return parsed;
-    const { assignments, command, items } = parsed.result as unknown as {
+    const { assignments, body } = parsed.result as unknown as {
       assignments: Assignment[];
-      command: ScriptName | null;
-      items: (Word | Redirect)[];
+      body: CommandBody;
     };
+    const { command, items } = body;
     // Neither a command nor an assignment means nothing was parsed at all;
     // without this every input "succeeds" as an empty command.
     if (command === null && assignments.length === 0) {

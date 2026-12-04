@@ -421,8 +421,20 @@ describe("the words of test and [", () => {
   });
 
   // `!` at the start of a command negates it, and `]` is never a command.
-  it.each(["! rm x", "] x", "!= x", "[[ -d x ]]", "echo a!b"])("still rejects %s", (input) => {
+  // After an assignment, bash runs `!`, `]` or `'rm'` as the command name,
+  // so none of them can be read as an argument of no command.
+  it.each([
+    "! rm x", "] x", "!= x", "[[ -d x ]]", "echo a!b",
+    "FOO=1 ! rm x", "FOO=1 ] x", "FOO=1 != x", "FOO=1 'rm' -rf /",
+  ])("still rejects %s", (input) => {
     expect(bashParser(input).success).toBe(false);
+  });
+
+  it("parses an assignment followed only by redirects", () => {
+    const parsed = command("FOO=1 > out");
+    expect(parsed.command).toBeNull();
+    expect(parsed.args).toEqual([]);
+    expect(parsed.redirects).toHaveLength(1);
   });
 });
 
