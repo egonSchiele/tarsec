@@ -1145,7 +1145,7 @@ describe("unsupported syntax is rejected, not mis-parsed", () => {
     ["command substitution", "echo $(date)"],
     ["backtick substitution", "echo `date`"],
     ["heredoc", "cat <<EOF"],
-    ["brace expansion", "echo {a,b}"],
+    ["brace range", "echo {1..3}"],
   ];
 
   it.each(unsupported)("rejects a %s", (_name, input) => {
@@ -1432,6 +1432,33 @@ describe("a leading tilde", () => {
   });
 });
 
+describe("a brace group in an argument", () => {
+  // Each right side is what bash prints for `printf '%s|'` and the word.
+  it.each([
+    ["design/{a.js,b.js}", ["design/a.js", "design/b.js"]],
+    ["pre{a,b}post", ["preapost", "prebpost"]],
+    ["{b,a,b}", ["b", "a", "b"]],
+    ["~/x/{a,b}", ["~/x/a", "~/x/b"]],
+    ["{../a,../b}", ["../a", "../b"]],
+    ["{1..3,5}", ["1..3", "5"]],
+    ["*.{tsx,css}", ["*.tsx", "*.css"]],
+    ["--{all,quiet}", ["--all", "--quiet"]],
+  ])("reads %s as the words bash makes of it", (text, words) => {
+    const expanded = parseFully(bashParser, `cp ${text} dest/`);
+    expect(expanded).toEqual(parseFully(bashParser, `cp ${words.join(" ")} dest/`));
+  });
+
+  it("keeps a redirect joined to a group apart from its last word", () => {
+    const cmd = command("echo {1,2}>out");
+    expect(cmd.args).toEqual([{ tag: "literal", text: "1" }, { tag: "literal", text: "2" }]);
+    expect(cmd.redirects).toEqual([{ tag: "redirect", op: ">", target: { tag: "literal", text: "out" } }]);
+  });
+
+  it("leaves a quoted group as text", () => {
+    expect(command("git add 'src/{a,b}.ts'").args[1]).toEqual({ tag: "singleQuoted", text: "src/{a,b}.ts" });
+  });
+});
+
 describe("braces bash does not expand", () => {
   // Bash expands a brace pair only when it holds an unquoted `,` or `..`.
   it("parses gh's placeholders as one path", () => {
@@ -1450,10 +1477,20 @@ describe("braces bash does not expand", () => {
   });
 
   it.each([
-    // Expansions: bash runs these as several words.
-    "echo a{b,c}",
+    // Expansions with no rule: bash runs these as several words.
     "echo x{1..3}",
-    "echo pre{a,b}post",
+    "echo a{,.bak}",
+    "echo {a,b}{c,d}",
+    "echo {a,{b,c}}",
+    "echo $HOME/{a,b}",
+    `echo {${"a,".repeat(100)}a}`,
+    // One of the words has no rule of its own.
+    "echo {if,a}",
+    "echo x={~/a,b}",
+    // Only arguments may hold a group.
+    "{echo,hi}",
+    "x={a,b} env",
+    "echo hi > {a,b}",
     // Bash expands this one: the comma is outside the quotes.
     "echo {a,'b'}",
     // Bash does not expand this one. A brace is accepted only in a word

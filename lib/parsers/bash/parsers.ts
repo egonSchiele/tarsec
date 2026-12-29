@@ -92,7 +92,7 @@ function rejectAssignmentTilde<T extends { text: string }>(
 }
 
 /** Refuse a word bash would not read as written: one whose braces bash
- * could expand (`a{b,c}`), a lone brace, which opens or closes a group, or
+ * could expand (`a{b,c}`, which `braceArgsParser` reads as an argument), a lone brace, which opens or closes a group, or
  * a `{name}` joined to a redirect (`{fd}>log`), which names a descriptor. */
 function rejectBraces<T extends { text: string }>(
   result: ParserResult<T>,
@@ -558,6 +558,67 @@ const argOrRedirectParser: Parser<Word | Redirect> = trace("argOrRedirectParser"
 const isRedirect = (item: Word | Redirect): item is Redirect =>
   item.tag === "redirect";
 
+/** The most words one brace group may stand for. */
+const MAX_BRACE_CHOICES = 100;
+
+/** Text with one brace group and nothing bash would read first: no quote,
+ * no `$`, no backslash, no backtick. */
+const ONE_BRACE_GROUP = /^([^{}'"$\\`]*)\{([^{}'"$\\`]*)\}([^{}'"$\\`]*)$/;
+
+/** The texts bash makes of a word with one brace group, in order:
+ * `a{b,c}d` gives `abd` and `acd`. Null for any other word, among them a
+ * range (`{1..3}`), an empty choice (`a{,b}`) and more than one group. */
+function braceChoices(text: string): string[] | null {
+  const group = ONE_BRACE_GROUP.exec(text);
+  if (group === null) {
+    return null;
+  }
+  const [, before, inside, after] = group;
+  const choices = inside.split(",");
+  if (choices.length < 2 || choices.length > MAX_BRACE_CHOICES || choices.includes("")) {
+    return null;
+  }
+  return choices.map((choice) => before + choice + after);
+}
+
+/** The length of the unquoted word at the start of `input`. */
+function wordLength(input: string): number {
+  let end = 0;
+  while (end < input.length && !WORD_END_CHARS.includes(input[end])) {
+    end += 1;
+  }
+  return end;
+}
+
+/** An argument with one brace group, as the words bash expands it to:
+ * `src/{a,b}.ts` is `src/a.ts` and `src/b.ts`. Bash expands braces before
+ * anything else, so each result is read by `argParser` like any other
+ * argument, and one it refuses refuses the whole word. Only arguments:
+ * a command name, an assignment's value and a redirect's target still
+ * refuse a brace bash would expand. */
+const braceArgsParser: Parser<Word[]> = trace("braceArgsParser", (input: string) => {
+  const length = wordLength(input);
+  const texts = braceChoices(input.slice(0, length));
+  if (texts === null) {
+    return failure("Not a word with one brace group.", input);
+  }
+  const words: Word[] = [];
+  for (const text of texts) {
+    const parsed = argParser(text);
+    if (!parsed.success || parsed.rest !== "") {
+      return failure("A brace group must expand to plain arguments.", input);
+    }
+    words.push(parsed.result);
+  }
+  return success(words, input.slice(length));
+});
+
+/** `argOrRedirectParser`, with a brace group's words in its place. */
+const commandItemsParser: Parser<(Word | Redirect)[]> = or(
+  braceArgsParser,
+  map(argOrRedirectParser, (item) => [item])
+);
+
 /** What follows the assignments of a simple command. */
 type CommandBody = {
   command: ScriptName | null;
@@ -567,7 +628,7 @@ type CommandBody = {
 /** A command name, then arguments and redirects in any order. */
 const namedCommandBody: Parser<CommandBody> = trace("namedCommandBody", seqC(
   capture(token(scriptNameParser), "command"),
-  capture(many(token(argOrRedirectParser)), "items")
+  capture(map(many(token(commandItemsParser)), (items) => items.flat()), "items")
 ))
 
 /** No command name, so a bare `FOO=bar` line parses. Only redirects may
