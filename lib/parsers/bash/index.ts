@@ -36,6 +36,8 @@
  * - `~` and `^` inside a literal or path word (`HEAD~1`, `HEAD^`), which
  *   bash reads as text. A `~` after `=` or `:` is rejected, because bash
  *   expands it there. Not in a flag value: `--since=HEAD~1` is rejected.
+ * - One brace group in an argument (`src/{a,b}.ts`), read as the words bash
+ *   expands it to: `src/a.ts` and `src/b.ts`. No node says it was a brace.
  * - `--` as an end-of-flags marker (`git checkout -- file`), as a flag
  *   whose name is `--`. Words after it are still parsed as usual, so a
  *   consumer decides what a `-x` after it means.
@@ -64,8 +66,11 @@
  * - Command substitution `$(...)`, backticks, arithmetic `$((...))`,
  *   parameter expansion beyond `${name}` (`${x:-y}`), and the special
  *   parameters `$@` / `$$`.
- * - Brace expansion, heredocs and here-strings, comments (`#`), and
- *   escapes outside double quotes (`echo a\ b`).
+ * - Any other brace expansion: a range (`{1..3}`), an empty choice
+ *   (`a{,.bak}`), two groups in a word, a quote or a variable in the word,
+ *   and a group in a command name, an assignment or a redirect's target.
+ * - Heredocs and here-strings, comments (`#`), and escapes outside double
+ *   quotes (`echo a\ b`).
  * - Characters outside the word set above, including `@` and `%`.
  */
 export * from "./types.js";

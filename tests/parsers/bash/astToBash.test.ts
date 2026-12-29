@@ -43,6 +43,8 @@ const onlyArg = (input: string): Word => firstCommand(input).args[0];
 
 describe("round trip", () => {
   const corpus = [
+    "cp design/{a.js,b.js} dest/",
+    "echo {1,2}>out",
     "echo",
     "echo hello",
     "echo hello world",
